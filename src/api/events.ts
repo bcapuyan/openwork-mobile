@@ -1,6 +1,7 @@
 import { fetch as streamingFetch } from "expo/fetch";
 import type { OpenWorkClient } from "./client";
 import type { ServerEvent } from "./types";
+import { normalizeV2Event } from "./v2";
 
 export type EventStreamState = "connecting" | "open" | "reconnecting" | "closed";
 
@@ -23,7 +24,8 @@ export function subscribeEvents(
       onState?.(attempt === 0 ? "connecting" : "reconnecting");
       controller = new AbortController();
       try {
-        const response = await streamingFetch(`${client.conn.baseUrl}${client.oc(workspaceId, "/event")}`, {
+        const path = await client.eventPath(workspaceId);
+        const response = await streamingFetch(`${client.conn.baseUrl}${path}`, {
           headers: { ...client.headers(), Accept: "text/event-stream" },
           signal: controller.signal,
         });
@@ -49,8 +51,8 @@ export function subscribeEvents(
             if (!data) continue;
             try {
               const parsed = JSON.parse(data);
-              // Some engines wrap events as { payload: {type, properties} }
-              const event: ServerEvent = parsed?.payload?.type ? parsed.payload : parsed;
+              // Some engines wrap events as { payload: {type, properties} }; engine v2 sends {type, data}.
+              const event = normalizeV2Event(parsed?.payload?.type ? parsed.payload : parsed) as ServerEvent | null;
               if (event?.type) onEvent(event);
             } catch {
               // ignore malformed frame

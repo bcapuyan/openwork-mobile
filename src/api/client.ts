@@ -8,6 +8,20 @@ import type {
   SessionStatus,
   WorkspaceList,
 } from "./types";
+import {
+  formAnswer,
+  toMessage,
+  toPermission,
+  toProviderList,
+  toQuestion,
+  toSession,
+  type V2Model,
+  type V2Question,
+  type V2Session,
+} from "./v2";
+
+/** "v1" = classic OpenCode routes under /opencode; "v2" = OpenWork engine v2 under /opencode2/api. */
+export type Engine = "v1" | "v2";
 
 export class OpenWorkError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -97,62 +111,192 @@ export class OpenWorkClient {
   oc(workspaceId: string, path: string) {
     return `/workspace/${encodeURIComponent(workspaceId)}/opencode${path}`;
   }
+  oc2(workspaceId: string, path: string) {
+    return `/workspace/${encodeURIComponent(workspaceId)}/opencode2/api${path}`;
+  }
+
+  private engines = new Map<string, Promise<Engine>>();
+
+  /**
+   * Which engine holds this workspace's chats. OpenWork desktop with the v2 engine on keeps
+   * chats only in v2 (the v1 routes answer, but with an empty list), so prefer v2 when it answers.
+   */
+  engine(workspaceId: string): Promise<Engine> {
+    let found = this.engines.get(workspaceId);
+    if (!found) {
+      found = this.request<{ data?: unknown }>(this.oc2(workspaceId, "/session/active"), { timeoutMs: 8_000 })
+        .then((r) => (r && typeof r === "object" && "data" in r ? ("v2" as const) : ("v1" as const)))
+        .catch((e) => {
+          if (e instanceof OpenWorkError && (e.status === 0 || e.status === 401)) {
+            this.engines.delete(workspaceId);
+            throw e;
+          }
+          return "v1" as const;
+        });
+      this.engines.set(workspaceId, found);
+    }
+    return found;
+  }
 
   async sessions(workspaceId: string): Promise<Session[]> {
-    const list = await this.request<Session[]>(this.oc(workspaceId, "/session?roots=true&limit=200"));
-    return (list ?? [])
+    let list: Session[];
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ data: V2Session[] }>(this.oc2(workspaceId, "/session?limit=200&order=desc&parentID=null&archived=false"));
+      list = (r?.data ?? []).map(toSession);
+    } else {
+      list = (await this.request<Session[]>(this.oc(workspaceId, "/session?roots=true&limit=200"))) ?? [];
+    }
+    return list
       .filter((s) => !s.parentID && !s.time?.archived)
       .sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0));
   }
-  sessionStatus(workspaceId: string) {
+  async sessionStatus(workspaceId: string): Promise<Record<string, SessionStatus>> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ data: Record<string, { type: string }> }>(this.oc2(workspaceId, "/session/active"));
+      const out: Record<string, SessionStatus> = {};
+      for (const id of Object.keys(r?.data ?? {})) out[id] = { type: "busy" };
+      return out;
+    }
     return this.request<Record<string, SessionStatus>>(this.oc(workspaceId, "/session/status"));
   }
-  createSession(workspaceId: string, title?: string) {
+  async createSession(workspaceId: string, title?: string): Promise<Session> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      // v2 names chats itself. Start on the model the desktop used last, not the engine
+      // default (which can be a slow local model).
+      let model: V2Model | undefined;
+      try {
+        const recent = await this.request<{ data: V2Session[] }>(this.oc2(workspaceId, "/session?limit=1&order=desc"));
+        model = recent?.data?.[0]?.model;
+      } catch {
+        model = undefined;
+      }
+      const r = await this.request<{ data: V2Session }>(this.oc2(workspaceId, "/session"), {
+        method: "POST",
+        body: model ? { model: { id: model.id, providerID: model.providerID } } : {},
+      });
+      return toSession(r.data);
+    }
     return this.request<Session>(this.oc(workspaceId, "/session"), { method: "POST", body: title ? { title } : {} });
   }
-  getSession(workspaceId: string, sessionId: string) {
+  async getSession(workspaceId: string, sessionId: string): Promise<Session> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ data: V2Session }>(this.oc2(workspaceId, `/session/${encodeURIComponent(sessionId)}`));
+      return toSession(r.data);
+    }
     return this.request<Session>(this.oc(workspaceId, `/session/${encodeURIComponent(sessionId)}`));
   }
-  messages(workspaceId: string, sessionId: string) {
+  async messages(workspaceId: string, sessionId: string): Promise<MessageWithParts[]> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ data: any[] }>(
+        this.oc2(workspaceId, `/session/${encodeURIComponent(sessionId)}/message?limit=200&order=desc`),
+        { timeoutMs: 20_000 },
+      );
+      return (r?.data ?? [])
+        .map((m) => toMessage(sessionId, m))
+        .filter((m): m is MessageWithParts => !!m);
+    }
     return this.request<MessageWithParts[]>(
       this.oc(workspaceId, `/session/${encodeURIComponent(sessionId)}/message?limit=200`),
       { timeoutMs: 20_000 },
     );
   }
-  prompt(workspaceId: string, sessionId: string, text: string, model?: ModelRef | null) {
-    return this.request<void>(this.oc(workspaceId, `/session/${encodeURIComponent(sessionId)}/prompt_async`), {
+  async prompt(workspaceId: string, sessionId: string, text: string, model?: ModelRef | null): Promise<void> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const sid = encodeURIComponent(sessionId);
+      if (model) {
+        await this.request<void>(this.oc2(workspaceId, `/session/${sid}/model`), {
+          method: "POST",
+          body: { model: { id: model.modelID, providerID: model.providerID } },
+        });
+      }
+      await this.request<unknown>(this.oc2(workspaceId, `/session/${sid}/prompt`), {
+        method: "POST",
+        body: { text },
+        timeoutMs: 30_000,
+      });
+      return;
+    }
+    await this.request<void>(this.oc(workspaceId, `/session/${encodeURIComponent(sessionId)}/prompt_async`), {
       method: "POST",
       body: { parts: [{ type: "text", text }], ...(model ? { model } : {}) },
       timeoutMs: 30_000,
     });
   }
-  abort(workspaceId: string, sessionId: string) {
+  async abort(workspaceId: string, sessionId: string): Promise<boolean> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ interrupted?: boolean }>(
+        this.oc2(workspaceId, `/session/${encodeURIComponent(sessionId)}/interrupt`),
+        { method: "POST" },
+      );
+      return !!r?.interrupted;
+    }
     return this.request<boolean>(this.oc(workspaceId, `/session/${encodeURIComponent(sessionId)}/abort`), { method: "POST" });
   }
-  providers(workspaceId: string) {
+  async providers(workspaceId: string): Promise<ProviderList> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const [models, providers, def] = await Promise.all([
+        this.request<{ data: any[] }>(this.oc2(workspaceId, "/model")),
+        this.request<{ data: any[] }>(this.oc2(workspaceId, "/provider")).catch(() => ({ data: [] })),
+        this.request<{ data: any }>(this.oc2(workspaceId, "/model/default")).catch(() => ({ data: null })),
+      ]);
+      return toProviderList(models?.data ?? [], providers?.data ?? [], def?.data ?? null);
+    }
     return this.request<ProviderList>(this.oc(workspaceId, "/config/providers"));
   }
-  permissions(workspaceId: string) {
+  async permissions(workspaceId: string): Promise<PermissionRequest[]> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ data: any[] }>(this.oc2(workspaceId, "/permission/request"));
+      return (r?.data ?? []).map(toPermission);
+    }
     return this.request<PermissionRequest[]>(this.oc(workspaceId, "/permission"));
   }
-  replyPermission(workspaceId: string, requestId: string, reply: "once" | "always" | "reject") {
-    return this.request<boolean>(this.oc(workspaceId, `/permission/${encodeURIComponent(requestId)}/reply`), {
+  async replyPermission(workspaceId: string, request: PermissionRequest, reply: "once" | "always" | "reject"): Promise<boolean> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      await this.request<unknown>(
+        this.oc2(workspaceId, `/session/${encodeURIComponent(request.sessionID)}/permission/${encodeURIComponent(request.id)}/reply`),
+        { method: "POST", body: { decision: reply } },
+      );
+      return true;
+    }
+    return this.request<boolean>(this.oc(workspaceId, `/permission/${encodeURIComponent(request.id)}/reply`), {
       method: "POST",
       body: { reply },
     });
   }
-  questions(workspaceId: string) {
+  async questions(workspaceId: string): Promise<QuestionRequest[]> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      const r = await this.request<{ data: any[] }>(this.oc2(workspaceId, "/form"));
+      return (r?.data ?? []).map(toQuestion);
+    }
     return this.request<QuestionRequest[]>(this.oc(workspaceId, "/question"));
   }
-  replyQuestion(workspaceId: string, requestId: string, answers: string[][]) {
-    return this.request<boolean>(this.oc(workspaceId, `/question/${encodeURIComponent(requestId)}/reply`), {
+  async replyQuestion(workspaceId: string, request: QuestionRequest, answers: string[][]): Promise<boolean> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      await this.request<unknown>(
+        this.oc2(workspaceId, `/session/${encodeURIComponent(request.sessionID)}/form/${encodeURIComponent(request.id)}/reply`),
+        { method: "POST", body: { answer: formAnswer(request as V2Question, answers) } },
+      );
+      return true;
+    }
+    return this.request<boolean>(this.oc(workspaceId, `/question/${encodeURIComponent(request.id)}/reply`), {
       method: "POST",
       body: { answers },
     });
   }
-  rejectQuestion(workspaceId: string, requestId: string) {
-    return this.request<boolean>(this.oc(workspaceId, `/question/${encodeURIComponent(requestId)}/reject`), {
+  async rejectQuestion(workspaceId: string, request: QuestionRequest): Promise<boolean> {
+    if ((await this.engine(workspaceId)) === "v2") {
+      await this.request<unknown>(
+        this.oc2(workspaceId, `/session/${encodeURIComponent(request.sessionID)}/form/${encodeURIComponent(request.id)}`),
+        { method: "DELETE" },
+      );
+      return true;
+    }
+    return this.request<boolean>(this.oc(workspaceId, `/question/${encodeURIComponent(request.id)}/reject`), {
       method: "POST",
     });
+  }
+  /** Path of the workspace's event stream (Server-Sent Events) for the engine in use. */
+  async eventPath(workspaceId: string): Promise<string> {
+    return (await this.engine(workspaceId)) === "v2" ? this.oc2(workspaceId, "/event") : this.oc(workspaceId, "/event");
   }
 }

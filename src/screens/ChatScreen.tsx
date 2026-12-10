@@ -135,13 +135,13 @@ export function ChatScreen({ navigation, route }: ScreenProps<"Chat">) {
                   request={q}
                   onAnswer={(answers) =>
                     guard(async () => {
-                      await client.replyQuestion(workspace.id, q.id, answers);
+                      await client.replyQuestion(workspace.id, q, answers);
                       s.dropQuestion(q.id);
                     })
                   }
                   onDismiss={() =>
                     guard(async () => {
-                      await client.rejectQuestion(workspace.id, q.id);
+                      await client.rejectQuestion(workspace.id, q);
                       s.dropQuestion(q.id);
                     })
                   }
@@ -153,7 +153,7 @@ export function ChatScreen({ navigation, route }: ScreenProps<"Chat">) {
                   request={p}
                   onReply={(reply) =>
                     guard(async () => {
-                      await client.replyPermission(workspace.id, p.id, reply);
+                      await client.replyPermission(workspace.id, p, reply);
                       s.dropPermission(p.id);
                     })
                   }

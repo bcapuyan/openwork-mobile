@@ -3,7 +3,7 @@
   Lets the OpenWork Mobile app reach OpenWork desktop on this Windows PC.
 
 .DESCRIPTION
-  OpenWork desktop runs its server on 127.0.0.1 only, on a port between 48000 and 51000.
+  OpenWork desktop runs its server on 127.0.0.1 only, on a port it picks at start.
   This script finds that port and the owner token, then forwards a fixed port (default 8787)
   on this PC to it with Windows' built-in port proxy. A firewall rule only lets your
   home network and Tailscale (100.64.0.0/10) in.
@@ -31,10 +31,15 @@ if ($Remove) {
   return
 }
 
-$dataDir = Join-Path $env:APPDATA "OpenWork"
+# OpenWork desktop keeps the server token in its Electron data folder (com.differentai.openwork);
+# older builds used %APPDATA%\OpenWork.
+$dataDir = @("com.differentai.openwork", "OpenWork", "openwork") |
+  ForEach-Object { Join-Path $env:APPDATA $_ } |
+  Where-Object { Test-Path (Join-Path $_ "openwork-server-tokens.json") } |
+  Select-Object -First 1
+if (-not $dataDir) { throw "Couldn't find openwork-server-tokens.json under $env:APPDATA. Open OpenWork desktop once, then try again." }
 $tokenFile = Join-Path $dataDir "openwork-server-tokens.json"
 $stateFile = Join-Path $dataDir "openwork-server-state.json"
-if (-not (Test-Path $tokenFile)) { throw "Couldn't find $tokenFile. Open OpenWork desktop once, then try again." }
 
 $creds = (Get-Content $tokenFile -Raw | ConvertFrom-Json).credentials
 $token = if ($creds.ownerToken) { $creds.ownerToken } else { $creds.clientToken }
@@ -47,8 +52,9 @@ if (Test-Path $stateFile) {
   if ($state.preferredPort) { $candidates.Add([int]$state.preferredPort) }
   if ($state.workspacePorts) { $state.workspacePorts.PSObject.Properties | ForEach-Object { $candidates.Add([int]$_.Value) } }
 }
+$openworkPids = @(Get-Process -Name OpenWork -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
 Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue |
-  Where-Object { $_.LocalPort -ge 48000 -and $_.LocalPort -le 51000 } |
+  Where-Object { ($_.LocalPort -ge 48000 -and $_.LocalPort -le 51000) -or ($openworkPids -contains $_.OwningProcess) } |
   ForEach-Object { $candidates.Add([int]$_.LocalPort) }
 
 $port = $null

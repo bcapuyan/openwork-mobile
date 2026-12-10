@@ -27,8 +27,8 @@ export function SessionsScreen({ navigation, route }: ScreenProps<"Sessions">) {
   const [creating, setCreating] = useState(false);
   const mounted = useRef(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const [list, st, perms, qs] = await Promise.all([
@@ -54,8 +54,43 @@ export function SessionsScreen({ navigation, route }: ScreenProps<"Sessions">) {
     useCallback(() => {
       mounted.current = true;
       load();
+      let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+      const reloadSoon = () => {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          reloadTimer = null;
+          if (mounted.current) load(true);
+        }, 400);
+      };
       const sub = subscribeEvents(client, workspace.id, (event) => {
         const p = event.properties ?? {};
+        switch (event.type) {
+          // ---- engine v2 ----
+          case "session.execution.started":
+            setStatus((prev) => ({ ...prev, [p.sessionID]: { type: "busy" } }));
+            return;
+          case "session.execution.succeeded":
+          case "session.execution.failed":
+          case "session.execution.interrupted":
+            setStatus((prev) => ({ ...prev, [p.sessionID]: { type: "idle" } }));
+            reloadSoon();
+            return;
+          case "session.renamed":
+          case "session.archived":
+          case "session.unarchived":
+          case "session.moved":
+          case "session.forked":
+          case "form.created":
+          case "form.replied":
+          case "form.cancelled":
+            reloadSoon();
+            return;
+        }
+        if (p.info === undefined && (event.type === "session.created" || event.type === "session.deleted" || event.type.startsWith("permission."))) {
+          // v2 sends these without the v1 payload shape
+          reloadSoon();
+          return;
+        }
         switch (event.type) {
           case "session.status":
             setStatus((prev) => ({ ...prev, [p.sessionID]: p.status }));
@@ -90,6 +125,7 @@ export function SessionsScreen({ navigation, route }: ScreenProps<"Sessions">) {
       });
       return () => {
         mounted.current = false;
+        if (reloadTimer) clearTimeout(reloadTimer);
         sub.close();
       };
     }, [client, workspace.id, load]),
@@ -122,11 +158,11 @@ export function SessionsScreen({ navigation, route }: ScreenProps<"Sessions">) {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      {error ? <ErrorBanner message={error} onRetry={load} /> : null}
+      {error ? <ErrorBanner message={error} onRetry={() => load()} /> : null}
       <FlatList
         data={sessions}
         keyExtractor={(s) => s.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.textDim} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load()} tintColor={colors.textDim} />}
         ListEmptyComponent={loading ? undefined : <Empty title="No chats yet" detail="Tap New to start one." />}
         renderItem={({ item }) => {
           const st = status[item.id]?.type ?? "idle";
