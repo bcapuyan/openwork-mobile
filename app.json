@@ -1,13 +1,21 @@
 {
   "expo": {
-    "name": "openwork-mobile",
+    "name": "OpenWork Mobile",
     "slug": "openwork-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.openworkmobile.app",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "OpenWork Mobile connects to OpenWork on your computer over your local network."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -16,10 +24,17 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.openworkmobile.app",
+      "usesCleartextTraffic": true
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-secure-store"
+    ],
+    "scheme": "openworkmobile",
+    "backgroundColor": "#0E0F12"
   }
 }
