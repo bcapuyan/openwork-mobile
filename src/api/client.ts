@@ -159,12 +159,12 @@ export class OpenWorkClient {
     }
     return this.request<Record<string, SessionStatus>>(this.oc(workspaceId, "/session/status"));
   }
-  async createSession(workspaceId: string, title?: string): Promise<Session> {
+  async createSession(workspaceId: string, title?: string, chosen?: ModelRef | null): Promise<Session> {
     if ((await this.engine(workspaceId)) === "v2") {
-      // v2 names chats itself. Start on the model the desktop used last, not the engine
-      // default (which can be a slow local model).
-      let model: V2Model | undefined;
-      try {
+      // v2 names chats itself. Use the model picked on the phone; otherwise start on the model
+      // the desktop used last, not the engine default (which can be a slow local model).
+      let model: V2Model | undefined = chosen ? { id: chosen.modelID, providerID: chosen.providerID } as V2Model : undefined;
+      if (!model) try {
         const recent = await this.request<{ data: V2Session[] }>(this.oc2(workspaceId, "/session?limit=1&order=desc"));
         model = recent?.data?.[0]?.model;
       } catch {
