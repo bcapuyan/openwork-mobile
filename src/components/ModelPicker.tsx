@@ -77,6 +77,11 @@ export function modelLabel(providers: ProviderList | null, ref: ModelRef | null)
   return p?.models?.[ref.modelID]?.name ?? ref.modelID;
 }
 
+export function providerLabel(providers: ProviderList | null, ref: ModelRef | null) {
+  if (!ref) return "";
+  return providers?.providers.find((x) => x.id === ref.providerID)?.name ?? ref.providerID;
+}
+
 const styles = StyleSheet.create({
   sheet: { flex: 1, backgroundColor: colors.bg },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: space(4) },

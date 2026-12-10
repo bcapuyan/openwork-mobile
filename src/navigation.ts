@@ -3,8 +3,7 @@ import type { Workspace } from "./api/types";
 
 export type RootStackParamList = {
   Connect: undefined;
-  Workspaces: undefined;
-  Sessions: { workspace: Workspace };
+  Home: undefined;
   Chat: { workspace: Workspace; sessionId: string; title?: string };
 };
 

@@ -18,6 +18,7 @@ import { PermissionCard, QuestionCard } from "../components/RequestCards";
 import { Dot, ErrorBanner } from "../components/ui";
 import { ScreenProps } from "../navigation";
 import { useClient } from "../state/connection";
+import { usePrefs } from "../state/prefs";
 import { useSession } from "../state/useSession";
 import { colors, space } from "../theme";
 
@@ -31,8 +32,10 @@ export function ChatScreen({ navigation, route }: ScreenProps<"Chat">) {
   const [stopping, setStopping] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderList | null>(null);
-  const [model, setModel] = useState<ModelRef | null>(null);
-  const [modelTouched, setModelTouched] = useState(false);
+  const prefs = usePrefs();
+  const [model, setModel] = useState<ModelRef | null>(prefs.model);
+  // Start on the model picked on the phone; only follow the desktop's model when none is picked.
+  const [modelTouched, setModelTouched] = useState(!!prefs.model);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
@@ -201,6 +204,7 @@ export function ChatScreen({ navigation, route }: ScreenProps<"Chat">) {
         onSelect={(m) => {
           setModel(m);
           setModelTouched(true);
+          prefs.setModel(m);
         }}
         onClose={() => setPickerOpen(false)}
       />
@@ -225,8 +229,18 @@ const styles = StyleSheet.create({
     paddingTop: space(2),
     backgroundColor: colors.bg,
   },
-  modelChip: { alignSelf: "flex-start", paddingVertical: space(1), marginBottom: space(1.5), maxWidth: "80%" },
-  modelText: { color: colors.textDim, fontSize: 13 },
+  modelChip: {
+    alignSelf: "flex-start",
+    paddingVertical: space(1),
+    paddingHorizontal: space(3),
+    marginBottom: space(2),
+    maxWidth: "85%",
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+  },
+  modelText: { color: colors.text, fontSize: 13, fontWeight: "600" },
   inputRow: { flexDirection: "row", alignItems: "flex-end", gap: space(2) },
   input: {
     flex: 1,

@@ -7,9 +7,9 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RootStackParamList } from "./src/navigation";
 import { ChatScreen } from "./src/screens/ChatScreen";
 import { ConnectScreen } from "./src/screens/ConnectScreen";
-import { SessionsScreen } from "./src/screens/SessionsScreen";
-import { WorkspacesScreen } from "./src/screens/WorkspacesScreen";
+import { HomeScreen } from "./src/screens/HomeScreen";
 import { ConnectionProvider, useConnection } from "./src/state/connection";
+import { PrefsProvider } from "./src/state/prefs";
 import { colors } from "./src/theme";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -32,8 +32,7 @@ function Root() {
     <Stack.Navigator screenOptions={{ headerTintColor: colors.text, contentStyle: { backgroundColor: colors.bg } }}>
       {connection ? (
         <>
-          <Stack.Screen name="Workspaces" component={WorkspacesScreen} options={{ title: "OpenWork" }} />
-          <Stack.Screen name="Sessions" component={SessionsScreen} />
+          <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false, title: "OpenWork" }} />
           <Stack.Screen name="Chat" component={ChatScreen} />
         </>
       ) : (
@@ -47,10 +46,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ConnectionProvider>
-        <NavigationContainer theme={theme}>
-          <StatusBar style="light" />
-          <Root />
-        </NavigationContainer>
+        <PrefsProvider>
+          <NavigationContainer theme={theme}>
+            <StatusBar style="light" />
+            <Root />
+          </NavigationContainer>
+        </PrefsProvider>
       </ConnectionProvider>
     </SafeAreaProvider>
   );

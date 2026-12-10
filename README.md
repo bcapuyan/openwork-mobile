@@ -38,26 +38,26 @@ The script finds OpenWork's port and owner token in `%APPDATA%\OpenWork`, forwar
 
 **macOS / Linux:** forward a port yourself, for example `socat TCP-LISTEN:8787,fork,reuseaddr TCP:127.0.0.1:<openwork port>`. The token is in `openwork-server-tokens.json` in OpenWork's app data folder (`credentials.ownerToken`).
 
-## 2. Run the app
+## 2. Install the app (Android)
 
-```bash
-npm install
-npx expo start
-```
+Every push to the repo builds an installable APK in GitHub Actions (`.github/workflows/android-apk.yml`) and publishes it as a GitHub release. On your phone, open the latest release under **Releases**, download the `OpenWork-*.apk`, and open it. Android asks once to allow installs from your browser or Files app; allow it. New versions install over the old one and keep your connection.
 
-Scan the QR code with the **Expo Go** app on your phone (Camera app on iPhone). Then paste the address and token from step 1 and tap Connect.
+Then paste the address and token from step 1 and tap Connect. Pick your workspace and model on the home screen; the model is remembered for every new task.
 
-To install it as a real app instead of using Expo Go, build it with EAS (`npx eas build`), or `npx expo run:ios` / `npx expo run:android` with Xcode / Android Studio.
+iPhone needs an Apple developer account to install outside the App Store; that's planned for later.
+
+For development you can still run `npm install && npx expo start`.
 
 ## Project layout
 
 ```
-App.tsx                     navigation (Connect → Workspaces → Chats → Chat)
+App.tsx                     navigation (Connect → Home → Chat)
 src/api/client.ts           OpenWork server + OpenCode REST client
 src/api/events.ts           SSE event stream with auto-reconnect (expo/fetch streaming)
 src/state/connection.tsx    saved address + token (Expo SecureStore)
+src/state/prefs.tsx         remembered model and workspace
 src/state/useSession.ts     live chat state from REST + events
-src/screens/*               Connect, Workspaces, Sessions, Chat
+src/screens/*               Connect, Home (workspace, model, new task, recent tasks), Chat
 src/components/*            messages, tool calls, approval/question cards, model picker
 desktop/openwork-mobile-bridge.ps1   Windows bridge script
 ```
